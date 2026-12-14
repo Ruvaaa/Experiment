@@ -11,20 +11,28 @@ This guide shows how to connect a Python training script or notebook to Experime
 5. Copy the key immediately. It is shown only once.
 6. Install the SDK in the same Python environment used by your VS Code terminal or notebook kernel.
 
-From the Experiment repository root:
+Install the published SDK from PyPI:
 
 ```powershell
-python -m pip uninstall -y experiment-tracker experiment-tracker-sdk
-python -m pip install --no-cache-dir --force-reinstall ./sdk
+python -m pip install --upgrade experiment-tracker-sdk
 python -m pip install python-dotenv
 ```
 
-For a notebook, run the installation in a cell so `%pip` uses the notebook kernel:
+For a notebook, install into the active kernel:
 
 ```python
-%pip uninstall -y experiment-tracker experiment-tracker-sdk
-%pip install --no-cache-dir --force-reinstall "C:/path/to/MLExperimentModelDashboard/sdk"
+%pip install --upgrade experiment-tracker-sdk
 %pip install python-dotenv
+```
+
+For local development from the Experiment repository, install the checkout instead:
+
+```powershell
+python -m pip install --no-cache-dir --force-reinstall ./sdk
+```
+
+```python
+%pip install --no-cache-dir --force-reinstall "C:/path/to/MLExperimentModelDashboard/sdk"
 ```
 
 Restart the kernel after installation, then verify the import:

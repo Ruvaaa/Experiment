@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "experiment-tracker-sdk"
 version = "0.1.0"
 description = "Python client for the Experiment ML tracking platform"
+readme = "README.md"
 requires-python = ">=3.9"
 dependencies = []
 

@@ -38,14 +38,14 @@ export function FloatingNeuralNetwork({ density = 'app', className = '' }: Props
       const reach=landing?155:authentication?140:125
       for(let i=0;i<nodes.length;i++) for(let j=i+1;j<nodes.length;j++) {
         const dx=nodes[i].x-nodes[j].x,dy=nodes[i].y-nodes[j].y,d=dx*dx+dy*dy
-        if(d<reach*reach){context.strokeStyle=rgba(landing?'#FFFFFF':accent,(1-Math.sqrt(d)/reach)*(landing?.16:.055));context.beginPath();context.moveTo(nodes[i].x,nodes[i].y);context.lineTo(nodes[j].x,nodes[j].y);context.stroke()}
+        if(d<reach*reach){context.strokeStyle=rgba(accent,(1-Math.sqrt(d)/reach)*(landing?.16:.055));context.beginPath();context.moveTo(nodes[i].x,nodes[i].y);context.lineTo(nodes[j].x,nodes[j].y);context.stroke()}
       }
-      nodes.forEach(n=>{context.fillStyle=rgba(landing?'#FFFFFF':accent,n.opacity*(landing?.8:.22));context.beginPath();context.arc(n.x,n.y,n.radius,0,Math.PI*2);context.fill()})
+      nodes.forEach(n=>{context.fillStyle=rgba(accent,n.opacity*(landing?.8:.22));context.beginPath();context.arc(n.x,n.y,n.radius,0,Math.PI*2);context.fill()})
       if(!reduced && nodes.length>1) for(let i=0;i<(landing?9:2);i++) {
         const from=nodes[(i*7)%nodes.length], to=nodes[(i*11+3)%nodes.length]
         const progress=(time*.00012*(i%2?-.7:1)+i*.19)%1
         if(progress<0 || progress>1) continue
-        context.fillStyle=rgba(landing?'#FFFFFF':accent,landing?.75:.6);context.beginPath()
+        context.fillStyle=rgba(accent,landing?.75:.6);context.beginPath()
         context.arc(from.x+(to.x-from.x)*progress,from.y+(to.y-from.y)*progress,1.25,0,Math.PI*2);context.fill()
       }
       if(!reduced) frame=requestAnimationFrame(draw)

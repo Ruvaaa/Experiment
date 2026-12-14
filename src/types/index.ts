@@ -14,6 +14,7 @@ export interface Project {
   description: string | null
   created_at: string
   updated_at: string
+  experiments?: { count: number }[]
 }
 
 export interface Dataset {

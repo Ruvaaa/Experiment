@@ -28,7 +28,7 @@ export function PageLayout({ title, description, actions, children }: PageLayout
       {(title || actions) && (
         <div className={`app-page-header relative z-20 flex items-start justify-between px-4 sm:px-6 lg:px-8 pt-6 pb-5 ${entered ? 'is-entered' : ''}`}>
           <div>
-            <p className="mb-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-[var(--text-muted)]">{section} / {title || 'Detail'}</p>
+            <p className="mb-1 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--text-muted)]">{section} / {title || 'Detail'}</p>
             {title && <h1 className="text-2xl font-semibold tracking-tight text-neutral-950">{title}</h1>}
             {description && <p className="text-sm text-neutral-500 mt-1">{description}</p>}
           </div>

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useAuth } from '../lib/hooks/useAuth'
-import { supabase } from '../lib/supabase'
+import { neon, supabase } from '../lib/supabase'
 import { useToast } from '../contexts/ToastContext'
 import { PageLayout } from '../components/layout/PageLayout'
 import { Card } from '../components/ui/Card'
@@ -109,6 +109,7 @@ function ProfileSection() {
 // ── AppearanceSection ────────────────────────────────────────────────────────
 
 const COLOR_PRESETS = [
+  { name: 'Cyan', value: '#22D3EE' },
   { name: 'Monochrome', value: '#F5F5F5' }, { name: 'Pink', value: '#C64A78' },
   { name: 'Violet', value: '#8B5CF6' }, { name: 'Emerald', value: '#2F9E69' },
   { name: 'Amber', value: '#D97706' },
@@ -126,7 +127,7 @@ function AppearanceSection() {
         <div className="grid grid-cols-2 gap-3 max-w-md">
           {(['light', 'dark'] as const).map(mode => (
             <button key={mode} type="button" onClick={() => setMode(mode)} aria-pressed={theme.mode === mode} className={cn('rounded-xl border p-4 text-left text-sm font-medium capitalize transition-colors', theme.mode === mode ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : 'border-neutral-200')}>
-              <span className="block mb-3 h-8 rounded-md border border-neutral-200" style={{ background: mode === 'dark' ? '#141414' : '#FFFFFF' }} />{mode}
+              <span className="block mb-3 h-8 rounded-md border border-neutral-200" style={{ background: mode === 'dark' ? '#0B1420' : '#FFFFFF' }} />{mode}
             </button>
           ))}
         </div>
@@ -136,7 +137,7 @@ function AppearanceSection() {
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
           {COLOR_PRESETS.map(({ name, value }) => (
             <button key={value} type="button" onClick={() => selectColor(value, name)} aria-pressed={theme.primaryColor.toUpperCase() === value} className={cn('flex items-center gap-3 rounded-xl border p-3 text-left transition-all', theme.primaryColor.toUpperCase() === value ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]' : 'border-neutral-200 hover:border-neutral-300')}>
-              <span className="w-8 h-8 rounded-lg flex items-center justify-center border border-white/20" style={{ backgroundColor: value }}>{theme.primaryColor.toUpperCase() === value ? <Check size={16} className={value === '#F5F5F5' ? 'text-black' : 'text-white'} /> : <Palette size={16} style={{ color: value === '#F5F5F5' ? '#737373' : '#FFFFFF' }} />}</span>
+              <span className="w-8 h-8 rounded-lg flex items-center justify-center border border-white/20" style={{ backgroundColor: value }}>{theme.primaryColor.toUpperCase() === value ? <Check size={16} className={value === '#F5F5F5' || value === '#22D3EE' ? 'text-black' : 'text-white'} /> : <Palette size={16} style={{ color: value === '#F5F5F5' ? '#737373' : '#FFFFFF' }} />}</span>
               <span className="text-sm font-medium text-neutral-800">{name}</span>
             </button>
           ))}
@@ -177,7 +178,7 @@ function DeveloperSection() {
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Failed to create project'
       const schemaCacheError = /schema cache|find the table.*projects|relation.*projects/i.test(message)
-      addToast(schemaCacheError ? 'Projects table is missing. Apply Supabase migrations 002 and 005, then reload the PostgREST schema cache.' : message, 'error')
+      addToast(schemaCacheError ? 'Projects table is missing. Apply the Neon application schema and refresh the Data API schema cache.' : message, 'error')
     }
   }
 
@@ -208,10 +209,9 @@ function DeveloperSection() {
           <Button onClick={handleCreateKey} loading={createKey.isPending}><KeyRound size={16} />Create</Button>
         </div>
         {plaintextKey && (() => {
-          const supabaseUrl = String(import.meta.env.VITE_SUPABASE_URL ?? '').replace(/\/$/, '')
-          const ingestUrl = `${supabaseUrl}/functions/v1/experiment-ingest`
+          const ingestUrl = `${window.location.origin}/api/experiment-ingest`
           const envSnippet = `EXPERIMENT_TRACKER_API_KEY=${plaintextKey}\nEXPERIMENT_TRACKER_URL=${ingestUrl}`
-          const pythonSnippet = `from dotenv import load_dotenv\nfrom experiment_tracker import ExperimentTracker\n\nload_dotenv()  # Load the .env file in your VS Code project root\ntracker = ExperimentTracker()\nrun = tracker.init("my-project", "training-run")\nrun.log_metrics({"loss": 0.42, "accuracy": 0.91}, step=1, epoch=1)\nrun.flush()\nrun.finish(status="completed")`
+          const pythonSnippet = `from dotenv import load_dotenv\nfrom experiment_tracker import ExperimentTracker\n\nload_dotenv()  # Load the .env file in your VS Code project root\ntracker = ExperimentTracker()\nrun = tracker.init("my-project", "training-run", dataset="PneumoniaMNIST")\n# Pass the callback to your existing Keras model.fit() call.\nmodel.fit(train_data, epochs=10, callbacks=[run.keras_callback()])`
           return (
             <div className="space-y-3 rounded-lg border border-amber-200 bg-amber-50 p-4">
               <div className="flex items-center gap-2">
@@ -369,16 +369,21 @@ function DangerZoneSection() {
 
   async function handleDeleteAccount() {
     setLoading(true)
+    let neonDataDeleted = false
     try {
-      // Note: supabase.auth.admin.deleteUser requires admin privileges; this
-      // calls the user-facing delete endpoint via RPC or a custom edge function.
-      // Using the available client method — falls back to a no-op in project
-      // without server-side deletion configured.
+      const { error: dataError } = await neon.rpc('delete_user_data')
+      if (dataError) throw dataError
+      neonDataDeleted = true
       const { error } = await supabase.rpc('delete_user')
       if (error) throw error
       addToast('Account deleted', 'success')
     } catch {
-      addToast('Failed to delete account. Please contact support.', 'error')
+      addToast(
+        neonDataDeleted
+          ? 'Your Experiment data was deleted, but your sign-in account could not be deleted. Please contact support.'
+          : 'Failed to delete account. Please contact support.',
+        'error',
+      )
     } finally {
       setLoading(false)
       setConfirmOpen(false)

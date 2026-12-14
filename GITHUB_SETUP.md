@@ -25,15 +25,11 @@ In **Authentication → URL Configuration**, add:
 
 The client requests the `read:user` and `user:email` scopes only. Repository access is not enabled by this sign-in capability.
 
-## 3. Apply the profile migration
+## 3. Profile and account deletion
 
-Apply `supabase/migrations/004_github_oauth_profiles.sql` to the Supabase project. For a local Supabase project, the migration can be applied with:
+The app writes profile details to Neon on the user's first sign-in, using metadata from Supabase Auth. Do not apply the legacy Supabase profile trigger solely for GitHub sign-in.
 
-```sh
-supabase db push
-```
-
-The trigger upserts profile data for GitHub identity metadata and does not grant repository permissions.
+Apply only `supabase/migrations/006_auth_user_deletion.sql` to the Supabase project so the Settings page can delete the Supabase Auth user after removing the user's Neon application data. Do not push the legacy application migrations to Supabase for this setup.
 
 ## 4. Verify
 
@@ -41,7 +37,7 @@ The trigger upserts profile data for GitHub identity metadata and does not grant
 2. Select **Continue with GitHub**.
 3. Complete GitHub authorization.
 4. Confirm the browser returns to `/dashboard` with a restored session.
-5. Confirm a profile row exists with the GitHub display name and avatar when available.
+5. Confirm a profile row exists in Neon with the GitHub display name and avatar when available.
 6. Sign out and repeat sign-in to verify session restoration.
 
 This repository does not ship GitHub OAuth credentials or contain the Supabase service-role key.

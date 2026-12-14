@@ -18,7 +18,7 @@ export default {
         neutral: {
           950: '#0F0F0F',
         },
-        page: '#FAFAF9',
+        page: 'var(--page-bg)',
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'sans-serif'],

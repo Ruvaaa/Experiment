@@ -1,12 +1,12 @@
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { supabase } from '../supabase'
+import { neon, supabase } from '../supabase'
 import type { ExperimentRun } from '../../types'
 
 export function useRuns(experimentId: string) {
   return useQuery({
     queryKey: ['runs', experimentId],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const { data, error } = await neon
         .from('experiment_runs')
         .select('*')
         .eq('experiment_id', experimentId)
@@ -24,7 +24,7 @@ export function useCreateRun() {
     mutationFn: async (data: Omit<ExperimentRun, 'id' | 'created_at'>) => {
       const { data: authData, error: authError } = await supabase.auth.getUser()
       if (authError || !authData.user) throw authError ?? new Error('You must be signed in to create a run')
-      const { data: result, error } = await supabase.from('experiment_runs').insert({ ...data, user_id: authData.user.id }).select().single()
+      const { data: result, error } = await neon.from('experiment_runs').insert({ ...data, user_id: authData.user.id }).select().single()
       if (error) throw error
       return result as ExperimentRun
     },
@@ -40,7 +40,7 @@ export function useRunMetrics(runId: string) {
   return useQuery({
     queryKey: ['run-metrics', runId],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const { data, error } = await neon
         .from('run_metric_history')
         .select('id,step,epoch,metrics,client_event_id,event_timestamp,recorded_at')
         .eq('run_id', runId)
@@ -58,7 +58,7 @@ export function useDeleteRun() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: async ({ id, experimentId }: { id: string; experimentId: string }) => {
-      const { error } = await supabase.from('experiment_runs').delete().eq('id', id)
+      const { error } = await neon.from('experiment_runs').delete().eq('id', id)
       if (error) throw error
       return experimentId
     },
@@ -73,7 +73,7 @@ export function useAllRuns() {
   return useQuery({
     queryKey: ['runs', 'all'],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const { data, error } = await neon
         .from('experiment_runs')
         .select('*, experiment:experiments(name, model_id, model:models(name))')
         .order('created_at', { ascending: true })

@@ -15,6 +15,7 @@ import { useCreateExperiment } from '../lib/hooks/useExperiments'
 import { useCreateRun } from '../lib/hooks/useRuns'
 import { useModels, useCreateModel } from '../lib/hooks/useModels'
 import { useDatasets, useCreateDataset } from '../lib/hooks/useDatasets'
+import { useProjects } from '../lib/hooks/useProjects'
 import { PageLayout } from '../components/layout/PageLayout'
 import { Card, CardHeader, CardTitle } from '../components/ui/Card'
 import { Badge } from '../components/ui/Badge'
@@ -259,15 +260,15 @@ interface StatCardProps {
 
 function StatCard({ title, value, icon, sub }: StatCardProps) {
   return (
-    <Card className="flex flex-col gap-3">
+    <Card className="flex flex-col gap-4">
       <div className="flex items-center justify-between">
-        <span className="text-sm font-medium text-neutral-500">{title}</span>
-        <div className="w-9 h-9 rounded-lg bg-neutral-100 flex items-center justify-center text-neutral-950">
+        <span className="font-mono text-[10px] font-medium uppercase tracking-[0.14em] text-neutral-500">{title}</span>
+        <div className="w-9 h-9 rounded-lg border border-[color:var(--border)] bg-[var(--surface-elevated)] flex items-center justify-center text-[var(--accent)]">
           {icon}
         </div>
       </div>
       <div>
-        <p className="text-2xl font-semibold text-neutral-950">{value}</p>
+        <p className="text-3xl font-semibold tracking-tight text-neutral-950">{value}</p>
         {sub && <p className="text-xs text-neutral-400 mt-0.5">{sub}</p>}
       </div>
     </Card>
@@ -279,7 +280,7 @@ function StatCard({ title, value, icon, sub }: StatCardProps) {
 function ChartTooltip({ active, payload, label }: { active?: boolean; payload?: { value: number }[]; label?: string }) {
   if (!active || !payload?.length) return null
   return (
-    <div className="bg-white border border-neutral-100 rounded-lg shadow-lg px-3 py-2 text-xs">
+    <div className="rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] px-3 py-2 text-xs shadow-lg">
       <p className="font-medium text-neutral-700">{label}</p>
       <p className="text-neutral-950 font-semibold">{payload[0].value.toFixed(2)}%</p>
     </div>
@@ -293,6 +294,7 @@ export default function DashboardPage() {
   const { data: stats, isLoading: statsLoading } = useDashboardStats()
   const { data: recent, isLoading: recentLoading } = useRecentExperiments()
   const { data: allRuns, isLoading: runsLoading } = useAllRuns()
+  const projectsQuery = useProjects()
   const [quickAddOpen, setQuickAddOpen] = useState(false)
   const navigate = useNavigate()
 
@@ -335,7 +337,7 @@ export default function DashboardPage() {
       .slice(0, 5)
   })()
 
-  const isLoading = statsLoading || recentLoading || runsLoading
+  const isLoading = statsLoading || recentLoading || runsLoading || projectsQuery.isLoading
 
   const headerActions = (
     <div className="flex items-center gap-3">
@@ -389,6 +391,41 @@ export default function DashboardPage() {
             />
           </div>
 
+          <Card>
+            <CardHeader>
+              <CardTitle>Projects</CardTitle>
+              <button
+                onClick={() => navigate('/settings')}
+                className="text-xs text-neutral-950 font-medium hover:underline flex items-center gap-0.5"
+              >
+                Manage <ChevronRight size={12} />
+              </button>
+            </CardHeader>
+            {projectsQuery.isError ? (
+              <p className="text-sm text-red-600">Projects could not be loaded.</p>
+            ) : projectsQuery.data?.length ? (
+              <ul className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
+                {projectsQuery.data.map(project => {
+                  const experimentCount = project.experiments?.[0]?.count ?? 0
+                  return (
+                    <li key={project.id} className="rounded-lg border border-neutral-100 px-4 py-3">
+                      <p className="text-sm font-medium text-neutral-900 truncate">{project.name}</p>
+                      <p className="text-xs text-neutral-400 mt-1">
+                        {experimentCount} experiment{experimentCount === 1 ? '' : 's'} · Created {formatDate(project.created_at)}
+                      </p>
+                    </li>
+                  )
+                })}
+              </ul>
+            ) : (
+              <EmptyState
+                title="No projects yet"
+                description="Create a project in Developer settings to group SDK experiments."
+                action={{ label: 'Create project', onClick: () => navigate('/settings') }}
+              />
+            )}
+          </Card>
+
           {/* ── Charts ── */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <Card>
@@ -404,11 +441,11 @@ export default function DashboardPage() {
               ) : (
                 <ResponsiveContainer width="100%" height={220}>
                   <LineChart data={lineData} margin={{ top: 4, right: 8, bottom: 0, left: -16 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" />
-                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#888' }} tickLine={false} axisLine={false} />
-                    <YAxis tick={{ fontSize: 11, fill: '#888' }} tickLine={false} axisLine={false} unit="%" domain={[0, 100]} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(130,170,205,.14)" />
+                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#71849A' }} tickLine={false} axisLine={false} />
+                    <YAxis tick={{ fontSize: 11, fill: '#71849A' }} tickLine={false} axisLine={false} unit="%" domain={[0, 100]} />
                     <Tooltip content={<ChartTooltip />} />
-                    <Line type="monotone" dataKey="accuracy" stroke="#0A0A0A" strokeWidth={2} dot={{ r: 3, fill: '#0A0A0A', strokeWidth: 0 }} activeDot={{ r: 5 }} />
+                    <Line type="monotone" dataKey="accuracy" stroke="var(--accent)" strokeWidth={2.5} dot={{ r: 3, fill: 'var(--accent)', strokeWidth: 0 }} activeDot={{ r: 5, fill: 'var(--accent)', stroke: '#E8F1FA', strokeWidth: 2 }} />
                   </LineChart>
                 </ResponsiveContainer>
               )}
@@ -427,11 +464,11 @@ export default function DashboardPage() {
               ) : (
                 <ResponsiveContainer width="100%" height={220}>
                   <BarChart data={barData} margin={{ top: 4, right: 8, bottom: 0, left: -16 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#f0f0f0" vertical={false} />
-                    <XAxis dataKey="model" tick={{ fontSize: 11, fill: '#888' }} tickLine={false} axisLine={false} />
-                    <YAxis tick={{ fontSize: 11, fill: '#888' }} tickLine={false} axisLine={false} unit="%" domain={[0, 100]} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="rgba(130,170,205,.14)" vertical={false} />
+                    <XAxis dataKey="model" tick={{ fontSize: 11, fill: '#71849A' }} tickLine={false} axisLine={false} />
+                    <YAxis tick={{ fontSize: 11, fill: '#71849A' }} tickLine={false} axisLine={false} unit="%" domain={[0, 100]} />
                     <Tooltip content={<ChartTooltip />} />
-                    <Bar dataKey="accuracy" fill="#0A0A0A" radius={[4, 4, 0, 0]} maxBarSize={48} />
+                    <Bar dataKey="accuracy" fill="var(--accent)" radius={[4, 4, 0, 0]} maxBarSize={48} />
                   </BarChart>
                 </ResponsiveContainer>
               )}

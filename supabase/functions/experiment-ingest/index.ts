@@ -10,6 +10,33 @@ const isObject = (value: unknown): value is Record<string, unknown> => value !==
 const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value)
 const validTimestamp = (value: unknown) => typeof value === 'string' && value.length <= 64 && !Number.isNaN(Date.parse(value))
 
+async function resolveCatalogEntry(supabase: ReturnType<typeof createClient>, table: 'models' | 'datasets', userId: string, name: string, framework?: string) {
+  const { data: existing, error: lookupError } = await supabase.from(table).select('id').eq('user_id', userId).eq('name', name).order('created_at', { ascending: true }).limit(1).maybeSingle()
+  if (lookupError) throw lookupError
+  if (existing) return existing.id
+  const values: Record<string, unknown> = { user_id: userId, name }
+  if (table === 'models' && framework) values.framework = framework
+  const { data: created, error: createError } = await supabase.from(table).insert(values).select('id').single()
+  if (createError) throw createError
+  return created.id
+}
+
+function applyRunMetrics(update: Record<string, unknown>, metrics: Record<string, unknown>) {
+  const normalized = new Map(Object.entries(metrics).map(([name, value]) => [name.toLowerCase(), value]))
+  const aliases: Record<string, string[]> = {
+    accuracy: ['val_accuracy', 'eval_accuracy', 'val_accuracy_score', 'eval_accuracy_score', 'accuracy', 'accuracy_score', 'acc', 'val_acc'],
+    precision_score: ['val_precision', 'eval_precision', 'val_precision_score', 'eval_precision_score', 'precision_score', 'precision'],
+    recall: ['val_recall', 'eval_recall', 'val_recall_score', 'eval_recall_score', 'recall'],
+    f1_score: ['val_f1', 'eval_f1', 'val_f1_score', 'eval_f1_score', 'f1_score', 'f1'],
+    loss: ['val_loss', 'eval_loss', 'loss', 'train_loss'],
+    learning_rate: ['learning_rate', 'lr'],
+  }
+  for (const [field, names] of Object.entries(aliases)) {
+    const name = names.find(candidate => isFiniteNumber(normalized.get(candidate)))
+    if (name) update[field] = normalized.get(name)
+  }
+}
+
 async function sha256(value: string) {
   const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value))
   return Array.from(new Uint8Array(digest)).map(b => b.toString(16).padStart(2, '0')).join('')
@@ -46,6 +73,9 @@ Deno.serve(async (req) => {
       const body = await readBody(req)
       const experimentName = typeof body.experiment_name === 'string' ? body.experiment_name.trim() : ''
       if (!experimentName || experimentName.length > 200) return json({ error: 'experiment_name must contain 1–200 characters' }, 400)
+      for (const name of ['model_name', 'dataset_name', 'framework']) {
+        if (body[name] !== undefined && (typeof body[name] !== 'string' || !body[name].trim() || body[name].length > 200)) return json({ error: `${name} must be a non-empty string up to 200 characters` }, 400)
+      }
       for (const name of ['hyperparameters', 'model_config', 'environment', 'custom_metrics']) {
         if (body[name] !== undefined && !isObject(body[name])) return json({ error: `${name} must be an object` }, 400)
       }
@@ -59,9 +89,28 @@ Deno.serve(async (req) => {
       let experiment = await supabase.from('experiments').select('id,user_id').eq('project_id', key.project_id).eq('name', experimentName).eq('user_id', key.user_id).maybeSingle()
       if (experiment.error) throw experiment.error
       if (!experiment.data) {
-        const created = await supabase.from('experiments').insert({ user_id: key.user_id, project_id: key.project_id, name: experimentName, description: body.description ?? null, status: 'active', is_favorite: false, tags: body.tags ?? [], source: 'sdk' }).select('id,user_id').single()
+        experiment = await supabase.from('experiments').select('id,user_id').is('project_id', null).eq('source', 'sdk').eq('name', experimentName).eq('user_id', key.user_id).order('created_at', { ascending: true }).limit(1).maybeSingle()
+        if (experiment.error) throw experiment.error
+        if (experiment.data) {
+          const { error: projectError } = await supabase.from('experiments').update({ project_id: key.project_id }).eq('id', experiment.data.id)
+          if (projectError) throw projectError
+        }
+      }
+      const modelId = body.model_name ? await resolveCatalogEntry(supabase, 'models', key.user_id, body.model_name, body.framework) : null
+      const datasetId = body.dataset_name ? await resolveCatalogEntry(supabase, 'datasets', key.user_id, body.dataset_name) : null
+      if (!experiment.data) {
+        const created = await supabase.from('experiments').insert({ user_id: key.user_id, project_id: key.project_id, name: experimentName, description: body.description ?? null, model_id: modelId, dataset_id: datasetId, framework: body.framework ?? null, status: 'active', is_favorite: false, tags: body.tags ?? [], source: 'sdk' }).select('id,user_id').single()
         if (created.error) throw created.error
         experiment = created
+      } else {
+        const metadata: Record<string, unknown> = {}
+        if (modelId) metadata.model_id = modelId
+        if (datasetId) metadata.dataset_id = datasetId
+        if (body.framework) metadata.framework = body.framework
+        if (Object.keys(metadata).length > 0) {
+          const { error: metadataError } = await supabase.from('experiments').update(metadata).eq('id', experiment.data.id)
+          if (metadataError) throw metadataError
+        }
       }
       const experimentId = experiment.data!.id
       if (eventId) {
@@ -84,7 +133,7 @@ Deno.serve(async (req) => {
     if (runMatch) {
       const runId = runMatch[1]
       const action = runMatch[2] ?? ''
-      const { data: run, error: runError } = await supabase.from('experiment_runs').select('id,user_id,experiment:experiments!inner(project_id)').eq('id', runId).eq('user_id', key.user_id).maybeSingle()
+      const { data: run, error: runError } = await supabase.from('experiment_runs').select('id,user_id,experiment:experiments!inner(id,project_id)').eq('id', runId).eq('user_id', key.user_id).maybeSingle()
       if (runError || !run || (run as any).experiment.project_id !== key.project_id) return json({ error: 'Run not found' }, 404)
 
       if (req.method === 'PATCH' && action === '') {
@@ -94,8 +143,20 @@ Deno.serve(async (req) => {
           if (body[name] !== undefined && !isObject(body[name])) return json({ error: `${name} must be an object` }, 400)
           if (body[name] !== undefined) update[name] = body[name]
         }
+        for (const name of ['model_name', 'dataset_name', 'framework']) {
+          if (body[name] !== undefined && (typeof body[name] !== 'string' || !body[name].trim() || body[name].length > 200)) return json({ error: `${name} must be a non-empty string up to 200 characters` }, 400)
+        }
+        const experimentId = (run as { experiment: { id: string } }).experiment.id
+        const experimentUpdate: Record<string, unknown> = {}
+        if (body.model_name) experimentUpdate.model_id = await resolveCatalogEntry(supabase, 'models', key.user_id, body.model_name, body.framework)
+        if (body.dataset_name) experimentUpdate.dataset_id = await resolveCatalogEntry(supabase, 'datasets', key.user_id, body.dataset_name)
+        if (body.framework) experimentUpdate.framework = body.framework
         const { data, error } = await supabase.from('experiment_runs').update(update).eq('id', runId).select('*').single()
         if (error) throw error
+        if (Object.keys(experimentUpdate).length > 0) {
+          const { error: experimentUpdateError } = await supabase.from('experiments').update(experimentUpdate).eq('id', experimentId)
+          if (experimentUpdateError) throw experimentUpdateError
+        }
         return json({ run: data })
       }
       if (req.method === 'PATCH' && action === '/status') {
@@ -136,9 +197,20 @@ Deno.serve(async (req) => {
         const status = body.status ?? 'completed'
         if (!['completed', 'failed', 'cancelled'].includes(String(status))) return json({ error: 'Finish status must be completed, failed, or cancelled' }, 400)
         if (body.final_metrics !== undefined && (!isObject(body.final_metrics) || Object.values(body.final_metrics).some(v => !isFiniteNumber(v)))) return json({ error: 'final_metrics must be a finite numeric object' }, 400)
+        if (body.epochs !== undefined && (!Number.isInteger(body.epochs) || body.epochs < 0)) return json({ error: 'epochs must be a non-negative integer' }, 400)
+        if (body.training_time_seconds !== undefined && (!isFiniteNumber(body.training_time_seconds) || body.training_time_seconds < 0)) return json({ error: 'training_time_seconds must be a non-negative finite number' }, 400)
+        if (body.learning_rate !== undefined && (!isFiniteNumber(body.learning_rate) || body.learning_rate < 0)) return json({ error: 'learning_rate must be a non-negative finite number' }, 400)
+        if (body.batch_size !== undefined && (!Number.isInteger(body.batch_size) || body.batch_size < 1)) return json({ error: 'batch_size must be a positive integer' }, 400)
         const update: Record<string, unknown> = { status, completed_at: body.completed_at ?? new Date().toISOString(), updated_at: new Date().toISOString() }
         if (typeof body.error_message === 'string') update.error_message = body.error_message.slice(0, 4000)
-        if (body.final_metrics !== undefined) update.custom_metrics = body.final_metrics
+        if (body.final_metrics !== undefined) {
+          update.custom_metrics = body.final_metrics
+          applyRunMetrics(update, body.final_metrics)
+        }
+        if (body.epochs !== undefined) update.epochs = body.epochs
+        if (body.training_time_seconds !== undefined) update.training_time_seconds = body.training_time_seconds
+        if (body.learning_rate !== undefined) update.learning_rate = body.learning_rate
+        if (body.batch_size !== undefined) update.batch_size = body.batch_size
         const { data, error } = await supabase.from('experiment_runs').update(update).eq('id', runId).select('*').single()
         if (error) throw error
         return json({ run: data })

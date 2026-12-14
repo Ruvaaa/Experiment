@@ -101,7 +101,7 @@ Create `.env` in the directory containing your Python project:
 
 ```dotenv
 EXPERIMENT_TRACKER_API_KEY=exp_<64 lowercase hexadecimal characters>
-EXPERIMENT_TRACKER_URL=https://<project-ref>.supabase.co/functions/v1/experiment-ingest
+EXPERIMENT_TRACKER_URL=https://<your-app-domain>/api/experiment-ingest
 ```
 
 Load it:
@@ -125,7 +125,7 @@ print(loaded)
 
 ```powershell
 $env:EXPERIMENT_TRACKER_API_KEY="exp_<key>"
-$env:EXPERIMENT_TRACKER_URL="https://<project-ref>.supabase.co/functions/v1/experiment-ingest"
+$env:EXPERIMENT_TRACKER_URL="https://<your-app-domain>/api/experiment-ingest"
 python your_training_script.py
 ```
 
@@ -240,16 +240,16 @@ Invalid values raise `ExperimentTrackerError` before any HTTP request is made.
 #### `base_url`
 
 - Type: `str | None`
-- Default: `EXPERIMENT_TRACKER_URL`, otherwise `http://localhost:54321/functions/v1/experiment-ingest`
+- Default: `EXPERIMENT_TRACKER_URL`, otherwise `http://localhost:3000/api/experiment-ingest`
 - Trailing `/` is removed automatically.
 
 ```python
 tracker = ExperimentTracker(
-    base_url="https://<project-ref>.supabase.co/functions/v1/experiment-ingest",
+    base_url="https://<your-app-domain>/api/experiment-ingest",
 )
 ```
 
-The URL must identify the ingestion function. The SDK appends endpoint paths such as `/runs` and `/runs/<id>/metrics`; do not include those suffixes in `base_url`.
+The URL must identify the ingestion endpoint. The SDK sends operation paths as a query parameter; do not append `/runs` or other operation paths.
 
 An explicit argument overrides `EXPERIMENT_TRACKER_URL`.
 
@@ -280,7 +280,7 @@ The total maximum number of attempts is `max_retries + 1`. Negative values are n
 ### `init()`
 
 ```python
-tracker.init(project, name, client_event_id=None)
+tracker.init(project, name, client_event_id=None, *, model=None, dataset=None, framework=None)
 ```
 
 Returns a `Run`.
@@ -292,8 +292,12 @@ Returns a `Run`.
 | `project` | `str` | Yes | Display or compatibility project name retained by the SDK. It is not trusted by the server. |
 | `name` | `str` | Yes | Human-readable training run or experiment name. |
 | `client_event_id` | `str | None` | No | Stable identifier that makes run creation replay-safe. A UUID is generated automatically. |
+| `model` | `object \| str \| None` | No | Model instance or model name; framework callbacks can detect the instance automatically. |
+| `dataset` | `str \| None` | No | Dataset name associated with the experiment. Supply this once; arbitrary dataset objects do not have a reliable canonical name. |
+| `framework` | `str \| None` | No | Optional framework label; inferred from known model module names when possible. |
 
 The key determines the real project in Experiment. `project` is retained for SDK API compatibility and currently ignored by the server. It may be the project name from Experiment, but the program should not depend on that text for authorization.
+The API key's project is stored on the experiment. Calls using the same API key and experiment name create additional runs under that experiment rather than creating a new experiment each time.
 
 #### Example
 
@@ -302,6 +306,8 @@ run = tracker.init(
     "Machine Learning Project",
     "ResNet50 baseline",
     client_event_id="resnet50-baseline-2026-10-28",
+    model=model,
+    dataset="PneumoniaMNIST",
 )
 ```
 
@@ -580,7 +586,7 @@ The server may enforce lifecycle rules, including preventing a completed run fro
 ### `Run.finish()`
 
 ```python
-run.finish(status="completed", final_metrics=None, error_message=None)
+run.finish(status="completed", final_metrics=None, error_message=None, epochs=None, learning_rate=None, batch_size=None)
 ```
 
 #### Arguments
@@ -590,13 +596,18 @@ run.finish(status="completed", final_metrics=None, error_message=None)
 | `status` | `str` | `"completed"` | Terminal status: completed, failed, or cancelled. |
 | `final_metrics` | `Mapping \| None` | `None` | Final metric values posted with completion. |
 | `error_message` | `str \| None` | `None` | Optional failure or cancellation detail. |
+| `epochs` | `int \| None` | `None` | Total epochs to show on the run summary. Inferred from logged integer epoch values when omitted. |
+| `learning_rate` | `int \| float \| None` | `None` | Learning rate recorded on the run summary when the integration can detect it. |
+| `batch_size` | `int \| None` | `None` | Batch size recorded on the run summary when the integration can detect it. |
 
 #### Behavior
 
 1. flushes buffered metrics;
 2. validates that the final status is terminal;
-3. sends the final metrics and optional error to the server;
+3. sends final metrics, inferred epoch count, elapsed time, and optional error to the server;
 4. marks the run terminal.
+
+If `final_metrics` is omitted, the most recently logged values are used for the summary. Recognized metrics populate the run summary fields shown on the experiment dashboard.
 
 The status must be one of:
 
@@ -721,7 +732,7 @@ for epoch in range(5):
 run.finish(status="completed")
 ```
 
-### TensorFlow / Keras
+### TensorFlow / Keras automatic callback
 
 ```python
 from dotenv import load_dotenv
@@ -729,82 +740,52 @@ from experiment_tracker import ExperimentTracker
 
 load_dotenv()
 tracker = ExperimentTracker()
-run = tracker.init("Image models", "Keras classification")
-
-run.log_params({"epochs": epochs, "batch_size": 32, "learning_rate": 0.001})
-run.log_config({"framework": "TensorFlow/Keras", "architecture": "Custom CNN"})
-
-for epoch in range(epochs):
-    history = model.fit(
-        train_x,
-        train_y,
-        epochs=1,
-        batch_size=32,
-        validation_data=(validation_x, validation_y),
-        verbose=0,
-    )
-
-    run.log_metrics({
-        "loss": float(history.history["loss"][-1]),
-        "accuracy": float(history.history["accuracy"][-1]),
-        "val_loss": float(history.history["val_loss"][-1]),
-        "val_accuracy": float(history.history["val_accuracy"][-1]),
-    }, step=epoch + 1, epoch=epoch + 1)
-
-run.finish(status="completed")
+run = tracker.init("Image models", "Keras classification", dataset="PneumoniaMNIST")
+model.fit(
+    train_x,
+    train_y,
+    epochs=epochs,
+    validation_data=(validation_x, validation_y),
+    callbacks=[run.keras_callback()],
+)
 ```
 
-Configure Python variables `epochs`, `model`, `train_x`, and `validation_x` as required by the surrounding training program before this example.
+The callback records numeric epoch logs, detects the model class, framework, optimizer learning rate, and available batch size, stores the final run summary, and completes the run when `fit()` ends.
 
-#### Keras callback alternative
+### Hugging Face Transformers
 
 ```python
-class ExperimentCallback:
-    def __init__(self, run):
-        self.run = run
-
-    def on_epoch_end(self, epoch, logs=None):
-        numeric_logs = {
-            name: float(value)
-            for name, value in (logs or {}).items()
-            if isinstance(value, (int, float))
-        }
-        self.run.log_metrics(numeric_logs, step=epoch + 1, epoch=epoch + 1)
+run = tracker.init("Language models", "Fine-tuning", dataset="my-dataset")
+trainer.add_callback(run.transformers_callback())
+trainer.train()
 ```
 
-Pass a callback implementation consistent with the callback API of your TensorFlow/Keras version. The example shows how to convert and forward epoch logs rather than calling a built-in SDK callback.
-
-### PyTorch
+### PyTorch Lightning
 
 ```python
-from dotenv import load_dotenv
-from experiment_tracker import ExperimentTracker
-
-load_dotenv()
-tracker = ExperimentTracker()
-run = tracker.init("Image models", "PyTorch training")
-run.log_params({"learning_rate": learning_rate, "epochs": epochs, "batch_size": batch_size})
-run.log_config({"framework": "PyTorch", "device": str(device)})
-
-for epoch in range(epochs):
-    model.train()
-    total_loss = 0.0
-
-    for inputs, targets in train_loader:
-        inputs = inputs.to(device)
-        targets = targets.to(device)
-        optimizer.zero_grad()
-        outputs = model(inputs)
-        loss = criterion(outputs, targets)
-        loss.backward()
-        optimizer.step()
-        total_loss += float(loss.detach().cpu())
-
-    average_loss = total_loss / len(train_loader)
-    run.log_metrics({"loss": average_loss}, step=epoch + 1, epoch=epoch + 1)
-
-run.finish(status="completed")
+run = tracker.init("Image models", "Lightning training", dataset="PneumoniaMNIST")
+trainer = Trainer(callbacks=[run.lightning_callback()])
+trainer.fit(model, train_dataloaders=train_loader, val_dataloaders=validation_loader)
 ```
+
+### scikit-learn
+
+```python
+run = tracker.init("Tabular models", "Random forest", dataset="PneumoniaMNIST")
+run.fit_sklearn(
+    model,
+    train_features,
+    train_labels,
+    X_eval=test_features,
+    y_eval=test_labels,
+)
+```
+
+scikit-learn does not provide a common callback API; `fit_sklearn()` records `.score()` on explicit evaluation data (accuracy for classifiers, R² for regressors by default). A custom scoring callable can be passed as `scoring=`.
+
+### Plain PyTorch loops
+
+Plain PyTorch has no standard callback API, and a model alone cannot reveal which metrics its training loop computes. Continue logging metrics from the loop with `run.log_metrics()`, or use PyTorch Lightning for callback-based capture.
 
 ### Failure handling for frameworks
 
@@ -972,10 +953,10 @@ load_dotenv("C:/absolute/path/to/project/.env")
 Confirm `EXPERIMENT_TRACKER_URL` equals:
 
 ```text
-https://<project-ref>.supabase.co/functions/v1/experiment-ingest
+https://<your-app-domain>/api/experiment-ingest
 ```
 
-Do not append `/runs`, `/metrics`, or `/finish`. The SDK appends paths.
+Do not append `/runs`, `/metrics`, or `/finish`.
 
 ### HTTP 401 `Invalid API key`
 

@@ -43,7 +43,7 @@ Create `.env` in the root of the Python project:
 
 ```dotenv
 EXPERIMENT_TRACKER_API_KEY=exp_<your-64-character-key>
-EXPERIMENT_TRACKER_URL=https://<project-ref>.supabase.co/functions/v1/experiment-ingest
+EXPERIMENT_TRACKER_URL=https://<your-app-domain>/api/experiment-ingest
 ```
 
 Do not commit `.env`, print the key, or share screenshots containing it. The key is scoped to one project and the API key determines where runs are stored.
@@ -63,7 +63,7 @@ You may alternatively provide settings directly:
 ```python
 tracker = ExperimentTracker(
     api_key="exp_<your-key>",
-    base_url="https://<project-ref>.supabase.co/functions/v1/experiment-ingest",
+    base_url="https://<your-app-domain>/api/experiment-ingest",
 )
 ```
 
@@ -73,11 +73,16 @@ Passing credentials directly is useful for controlled scripts, but environment v
 
 ```python
 tracker = ExperimentTracker()
-run = tracker.init("My project", "Baseline training")
+run = tracker.init(
+    "My project",
+    "Baseline training",
+    dataset="PneumoniaMNIST",
+)
 print(run.id)
 ```
 
 The `project` argument is descriptive compatibility input. The API key determines the actual project.
+The same project and experiment name are reused, so repeated `init()` calls create additional runs under that experiment. The dataset name is supplied once and attached to the experiment. Framework callbacks can detect the model class and framework.
 
 Supply a stable run identifier when repeated code may resume or retry the same job:
 
@@ -89,7 +94,56 @@ run = tracker.init(
 )
 ```
 
-## 4. Record parameters and configuration
+## 4. Automatically capture framework metrics
+
+Callbacks collect the metrics your framework already produces, record epochs, identify the model, capture learning rate and batch size when the framework exposes them, update the experiment summary, and finish the run when training completes.
+
+### TensorFlow / Keras
+
+```python
+run = tracker.init("My project", "Keras training", dataset="PneumoniaMNIST")
+model.fit(
+    train_data,
+    validation_data=validation_data,
+    epochs=10,
+    callbacks=[run.keras_callback()],
+)
+```
+
+### Hugging Face Transformers
+
+```python
+run = tracker.init("My project", "Transformer training", dataset="PneumoniaMNIST")
+trainer.add_callback(run.transformers_callback())
+trainer.train()
+```
+
+### PyTorch Lightning
+
+```python
+run = tracker.init("My project", "Lightning training", dataset="PneumoniaMNIST")
+trainer = Trainer(callbacks=[run.lightning_callback()])
+trainer.fit(model, train_dataloaders=train_loader, val_dataloaders=validation_loader)
+```
+
+### scikit-learn
+
+```python
+run = tracker.init("My project", "Random forest", dataset="PneumoniaMNIST")
+run.fit_sklearn(
+    model,
+    train_features,
+    train_labels,
+    X_eval=test_features,
+    y_eval=test_labels,
+)
+```
+
+scikit-learn has no training callback API, so `fit_sklearn()` fits the estimator and records its `.score()` on the explicit evaluation data. For plain PyTorch custom loops, there is no universal callback or automatic way to know what counts as loss/accuracy; log the metrics your loop computes, or use PyTorch Lightning for automatic callbacks.
+
+Install the matching framework in the training environment. Frameworks remain optional SDK dependencies and are imported only when their integration is used.
+
+## 5. Record parameters and configuration
 
 Record hyperparameters before or during training:
 
@@ -109,7 +163,7 @@ run.log_config({
 
 Both methods send configuration to the server immediately.
 
-## 5. Record metrics
+## 6. Record metrics manually
 
 Log several metrics together:
 
@@ -141,7 +195,7 @@ Metric points are buffered. They are sent automatically after the configured bat
 run.flush()
 ```
 
-## 6. Complete a training loop
+## 7. Complete a custom training loop
 
 ```python
 from dotenv import load_dotenv
@@ -171,7 +225,7 @@ run.finish(
 
 `finish()` flushes buffered metrics before completing the run. It is sufficient for normal completion without calling `flush()` first.
 
-## 7. Update status or handle failures
+## 8. Update status or handle failures
 
 Update an active run:
 
@@ -197,30 +251,20 @@ except Exception as exc:
 
 Only send error details that are safe to store. Do not include API keys, passwords, tokens, or private data.
 
-## 8. TensorFlow/Keras example
+## 9. TensorFlow/Keras example
 
 ```python
-run.log_params(model.optimizer.get_config())
-
-for epoch in range(epochs):
-    history = model.fit(
-        train_x,
-        train_y,
-        epochs=1,
-        validation_data=(test_x, test_y),
-        verbose=0,
-    )
-    run.log_metrics({
-        "loss": float(history.history["loss"][-1]),
-        "accuracy": float(history.history["accuracy"][-1]),
-        "val_loss": float(history.history["val_loss"][-1]),
-        "val_accuracy": float(history.history["val_accuracy"][-1]),
-    }, step=epoch + 1, epoch=epoch + 1)
-
-run.finish(status="completed")
+run = tracker.init("My project", "Keras training", dataset="PneumoniaMNIST")
+model.fit(
+    train_x,
+    train_y,
+    epochs=epochs,
+    validation_data=(test_x, test_y),
+    callbacks=[run.keras_callback()],
+)
 ```
 
-## 9. PyTorch example
+## 10. Plain PyTorch custom-loop example
 
 ```python
 for epoch in range(epochs):
@@ -241,7 +285,7 @@ for epoch in range(epochs):
 run.finish(status="completed")
 ```
 
-## 10. Catch SDK errors
+## 11. Catch SDK errors
 
 ```python
 from experiment_tracker import ExperimentTrackerError, ExperimentTrackerHTTPError
@@ -265,7 +309,7 @@ The SDK retries:
 
 It does not retry most HTTP 4xx validation or authentication errors. Rate-limit responses may include `Retry-After`.
 
-## 11. Troubleshooting
+## 12. Troubleshooting
 
 ### ImportError or wrong package
 
@@ -298,7 +342,7 @@ load_dotenv()
 
 ### The API endpoint returns 404
 
-Confirm `EXPERIMENT_TRACKER_URL` ends with `/functions/v1/experiment-ingest`. Do not append `/runs`; the SDK appends endpoints such as `/runs` and `/runs/{id}/metrics`.
+Confirm `EXPERIMENT_TRACKER_URL` ends with `/api/experiment-ingest`. The SDK sends operation paths as a query parameter; do not append `/runs`.
 
 ### The API endpoint returns Invalid API key
 

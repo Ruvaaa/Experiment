@@ -7,6 +7,9 @@ from typing import Any, Mapping
 from urllib import error, request
 import json
 import math
+from urllib.parse import urlencode, urlsplit
+
+from . import integrations
 
 
 class ExperimentTrackerError(RuntimeError):
@@ -26,6 +29,9 @@ class Run:
         self.id = run_id
         self._metric_batch: list[dict[str, Any]] = []
         self._step = 0
+        self._epoch_count = 0
+        self._latest_metrics: dict[str, int | float] = {}
+        self._started_at = time.monotonic()
 
     def log_params(self, params: Mapping[str, Any]) -> None:
         if not isinstance(params, Mapping):
@@ -52,6 +58,8 @@ class Run:
     def log_metrics(self, metrics: Mapping[str, int | float], step: int | None = None, epoch: int | None = None, batch_size: int = 100, recorded_at: str | None = None) -> None:
         if not isinstance(metrics, Mapping):
             raise TypeError("metrics must be a mapping")
+        if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+            raise ValueError("batch_size must be a positive integer")
         numeric = {}
         for name, value in metrics.items():
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
@@ -61,13 +69,17 @@ class Run:
             numeric[str(name)] = value
         if epoch is not None and (isinstance(epoch, bool) or not isinstance(epoch, int) or epoch < 0):
             raise ValueError("epoch must be a non-negative integer")
+        if not numeric:
+            raise ValueError("metrics must contain at least one metric")
         point = {"step": step if step is not None else self._step, "metrics": numeric}
         if epoch is not None:
             point["epoch"] = epoch
+            self._epoch_count = max(self._epoch_count, epoch)
         if recorded_at is not None:
             point["recorded_at"] = recorded_at
         point["client_event_id"] = str(uuid.uuid4())
         self._metric_batch.append(point)
+        self._latest_metrics.update(numeric)
         if step is None:
             self._step += 1
         if len(self._metric_batch) >= batch_size:
@@ -88,13 +100,45 @@ class Run:
             payload["error_message"] = error_message
         self.client._request("PATCH", f"/runs/{self.id}/status", payload)
 
-    def finish(self, status: str = "completed", final_metrics: Mapping[str, int | float] | None = None, error_message: str | None = None) -> None:
+    def set_metadata(self, model: Any = None, dataset: str | None = None, framework: str | None = None) -> None:
+        payload = self.client._metadata_payload(model=model, dataset=dataset, framework=framework)
+        if payload:
+            self.client._request("PATCH", f"/runs/{self.id}", payload)
+
+    def keras_callback(self) -> Any:
+        return integrations.keras_callback(self)
+
+    def transformers_callback(self) -> Any:
+        return integrations.transformers_callback(self)
+
+    def lightning_callback(self) -> Any:
+        return integrations.lightning_callback(self)
+
+    def fit_sklearn(self, estimator: Any, X: Any, y: Any, *, X_eval: Any, y_eval: Any, dataset: str | None = None, scoring: Any = None) -> Any:
+        return integrations.fit_sklearn(self, estimator, X, y, X_eval=X_eval, y_eval=y_eval, dataset=dataset, scoring=scoring)
+
+    def finish(self, status: str = "completed", final_metrics: Mapping[str, int | float] | None = None, error_message: str | None = None, epochs: int | None = None, learning_rate: int | float | None = None, batch_size: int | None = None) -> None:
         self.flush()
         if status not in {"completed", "failed", "cancelled"}:
             raise ValueError("Finish status must be completed, failed, or cancelled")
         payload: dict[str, Any] = {"status": status}
-        if final_metrics is not None:
-            payload["final_metrics"] = dict(final_metrics)
+        resolved_metrics = final_metrics if final_metrics is not None else self._latest_metrics
+        if resolved_metrics:
+            payload["final_metrics"] = dict(resolved_metrics)
+        resolved_epochs = epochs if epochs is not None else self._epoch_count or None
+        if resolved_epochs is not None:
+            if isinstance(resolved_epochs, bool) or not isinstance(resolved_epochs, int) or resolved_epochs < 0:
+                raise ValueError("epochs must be a non-negative integer")
+            payload["epochs"] = resolved_epochs
+        if learning_rate is not None:
+            if isinstance(learning_rate, bool) or not isinstance(learning_rate, (int, float)) or not math.isfinite(learning_rate) or learning_rate < 0:
+                raise ValueError("learning_rate must be a non-negative finite number")
+            payload["learning_rate"] = learning_rate
+        if batch_size is not None:
+            if isinstance(batch_size, bool) or not isinstance(batch_size, int) or batch_size < 1:
+                raise ValueError("batch_size must be a positive integer")
+            payload["batch_size"] = batch_size
+        payload["training_time_seconds"] = max(0, time.monotonic() - self._started_at)
         if error_message:
             payload["error_message"] = error_message
         self.client._request("POST", f"/runs/{self.id}/finish", payload)
@@ -107,25 +151,65 @@ class ExperimentTracker:
             raise ExperimentTrackerError("Set api_key or EXPERIMENT_TRACKER_API_KEY")
         if not isinstance(self.api_key, str) or len(self.api_key) != 68 or not self.api_key.startswith("exp_") or any(c not in "0123456789abcdef" for c in self.api_key[4:]):
             raise ExperimentTrackerError("Invalid API key format: expected exp_ followed by 64 lowercase hexadecimal characters")
-        self.base_url = (base_url or os.getenv("EXPERIMENT_TRACKER_URL") or "http://localhost:54321/functions/v1/experiment-ingest").rstrip("/")
+        self.base_url = (base_url or os.getenv("EXPERIMENT_TRACKER_URL") or "http://localhost:3000/api/experiment-ingest").rstrip("/")
+        self._legacy_supabase_endpoint = urlsplit(self.base_url).path.endswith("/functions/v1/experiment-ingest")
         self.timeout = timeout
         self.max_retries = max_retries
 
-    def init(self, project: str, name: str, client_event_id: str | None = None) -> Run:
+    def init(self, project: str, name: str, client_event_id: str | None = None, *, model: Any = None, dataset: str | None = None, framework: str | None = None) -> Run:
         del project  # The API key is bound to exactly one project; project is retained for SDK compatibility.
-        return Run(self, self._create_run(name, client_event_id))
+        metadata = self._metadata_payload(model=model, dataset=dataset, framework=framework)
+        return Run(self, self._create_run(name, client_event_id, metadata))
 
-    def _create_run(self, experiment_name: str, client_event_id: str | None = None) -> str:
-        result = self._request("POST", "/runs", {
+    @staticmethod
+    def _metadata_payload(model: Any = None, dataset: str | None = None, framework: str | None = None) -> dict[str, Any]:
+        metadata: dict[str, Any] = {}
+        if model is not None:
+            model_name = model if isinstance(model, str) else type(model).__name__
+            if not model_name.strip():
+                raise ValueError("model name must not be empty")
+            metadata["model_name"] = model_name
+            module = type(model).__module__ if not isinstance(model, str) else ""
+            if framework is None:
+                for prefix, detected in (
+                    ("torch", "pytorch"),
+                    ("lightning", "pytorch-lightning"),
+                    ("pytorch_lightning", "pytorch-lightning"),
+                    ("tensorflow", "tensorflow"),
+                    ("keras", "keras"),
+                    ("transformers", "transformers"),
+                    ("sklearn", "scikit-learn"),
+                ):
+                    if module.startswith(prefix):
+                        framework = detected
+                        break
+        if dataset is not None:
+            if not isinstance(dataset, str) or not dataset.strip():
+                raise TypeError("dataset must be a non-empty dataset name")
+            metadata["dataset_name"] = dataset.strip()
+        if framework is not None:
+            if not isinstance(framework, str) or not framework.strip():
+                raise TypeError("framework must be a non-empty string")
+            metadata["framework"] = framework.strip()
+        return metadata
+
+    def _create_run(self, experiment_name: str, client_event_id: str | None = None, metadata: Mapping[str, Any] | None = None) -> str:
+        payload: dict[str, Any] = {
             "experiment_name": experiment_name,
             "status": "running",
             "client_event_id": client_event_id or str(uuid.uuid4()),
             "hyperparameters": {},
-        })
+        }
+        payload.update(metadata or {})
+        result = self._request("POST", "/runs", payload)
         return str(result["run"]["id"])
 
     def _request(self, method: str, path: str, payload: Mapping[str, Any]) -> dict[str, Any]:
-        url = self.base_url + path
+        if self._legacy_supabase_endpoint:
+            url = self.base_url + path
+        else:
+            separator = "&" if "?" in self.base_url else "?"
+            url = f"{self.base_url}{separator}{urlencode({'path': path})}"
         body = json.dumps(payload).encode("utf-8")
         headers = {"Content-Type": "application/json", "X-API-Key": self.api_key}
         last_error: Exception | None = None

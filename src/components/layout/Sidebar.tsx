@@ -25,10 +25,10 @@ function NavItem({ to, label, icon: Icon, end }: { to: string; label: string; ic
       to={to}
       end={end}
       className={({ isActive }) =>
-        `flex items-center gap-2.5 px-3 py-2 rounded-md text-sm font-medium transition-colors ${
+        `flex items-center gap-2.5 px-3 py-2 rounded-md border-l-2 border-transparent text-sm font-medium transition-colors ${
           isActive
-            ? 'bg-[var(--accent)] text-[var(--accent-foreground)] shadow-sm'
-            : 'text-[#A3A3A3] hover:bg-[#1B1B1B] hover:text-[#F5F5F5]'
+            ? 'bg-[var(--surface-elevated)] border-[var(--accent)] text-[var(--accent)] shadow-sm'
+            : 'text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)] hover:text-[var(--text-primary)]'
         }`
       }
     >
@@ -57,16 +57,16 @@ export function Sidebar() {
 
   const SidebarContent = () => (
     <aside className="flex flex-col h-full bg-[var(--surface)] border-r border-[var(--border)]">
-      <div className="flex items-center gap-2.5 px-4 py-4 border-b border-[#292929] min-h-[72px]">
-        <img src="/experiment-logo.svg" alt="" className="w-8 h-8 rounded-lg flex-shrink-0" />
-        {!collapsed && <span className="text-lg font-bold tracking-tight text-[var(--text-primary)] [text-shadow:0_1px_12px_rgba(128,128,128,.18)]">Experiment</span>}
+      <div className="flex items-center gap-2.5 px-4 py-4 border-b border-[var(--border)] min-h-[72px]">
+        <img src="/experiment-logo.svg" alt="" className="w-8 h-8 rounded-lg flex-shrink-0 ring-1 ring-[color-mix(in_srgb,var(--accent)_35%,transparent)]" />
+        {!collapsed && <span className="text-lg font-bold tracking-tight text-[var(--text-primary)]">Experiment<span className="text-[var(--accent)]">.</span></span>}
         {collapsed
           ? <button onClick={() => setCollapsed(false)} className="ml-auto hidden lg:grid h-8 w-8 place-items-center rounded-md text-[#737373] hover:bg-[#1B1B1B] hover:text-white" aria-label="Expand project selector"><PanelLeftOpen size={16} /></button>
           : <button onClick={() => setCollapsed(true)} className="ml-auto hidden lg:grid h-8 w-8 place-items-center rounded-md text-[#737373] hover:bg-[#1B1B1B] hover:text-white" aria-label="Collapse project selector"><PanelLeftClose size={16} /></button>}
       </div>
       {!collapsed && (
         <div className="px-3 pt-3">
-          <label htmlFor="project-selector" className="px-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-[#737373]">Project</label>
+          <label htmlFor="project-selector" className="px-1 font-mono text-[10px] font-medium uppercase tracking-[0.16em] text-[var(--text-muted)]">Active project</label>
           <select id="project-selector" className="mt-1.5 w-full rounded-lg border border-[var(--border)] bg-[var(--surface-elevated)] px-3 py-2 text-sm text-[var(--text-primary)] outline-none focus:border-[var(--accent)]" defaultValue={localStorage.getItem('experiment_active_project') ?? ''} onChange={event => localStorage.setItem('experiment_active_project', event.target.value)}>
             <option value="" disabled>{projects.length ? 'Select project' : 'No projects yet'}</option>
             {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
@@ -76,7 +76,7 @@ export function Sidebar() {
       <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
         {navItems.map(section => (
           <div key={section.section}>
-            <p className="px-3 mb-1 text-xs font-semibold text-neutral-400 uppercase tracking-widest">{section.section}</p>
+            <p className="px-3 mb-1 font-mono text-[10px] font-medium text-neutral-400 uppercase tracking-[0.16em]">{section.section}</p>
             <div className="space-y-0.5">
               {section.items.map(item => <NavItem key={item.to} {...item} />)}
             </div>

@@ -2,7 +2,7 @@
 
 A polished, production-quality ML experiment tracking and analytics platform. Record experiments, track runs, compare models, and analyze performance over time — all in one clean dashboard.
 
-![Stack](https://img.shields.io/badge/React-18-blue?style=flat-square) ![TypeScript](https://img.shields.io/badge/TypeScript-strict-blue?style=flat-square) ![Supabase](https://img.shields.io/badge/Supabase-auth%20%2B%20db-green?style=flat-square) ![Tailwind](https://img.shields.io/badge/Tailwind-CSS-38bdf8?style=flat-square)
+![Stack](https://img.shields.io/badge/React-19-blue?style=flat-square) ![TypeScript](https://img.shields.io/badge/TypeScript-strict-blue?style=flat-square) ![Neon](https://img.shields.io/badge/Neon-Postgres-green?style=flat-square) ![Supabase](https://img.shields.io/badge/Supabase-Auth-green?style=flat-square) ![Tailwind](https://img.shields.io/badge/Tailwind-CSS-38bdf8?style=flat-square)
 
 ---
 
@@ -14,7 +14,7 @@ A polished, production-quality ML experiment tracking and analytics platform. Re
 - **Analytics** — charts for accuracy over time, performance by model, training time, and more
 - **Datasets & Models** — manage reusable dataset and model records
 - **Notes** — lightweight workspace notes with tagging and search
-- **Authentication** — Supabase email/password auth with persistent sessions and RLS
+- **Authentication** — Supabase Auth with persistent sessions; application data is protected by Neon Postgres RLS
 - **Dashboard** — greeting, summary stats, recent activity, quick-add modal, day streak
 
 ---
@@ -23,8 +23,9 @@ A polished, production-quality ML experiment tracking and analytics platform. Re
 
 ### Prerequisites
 
-- Node.js 18+
-- A [Supabase](https://supabase.com) account (free tier is fine)
+- Node.js 20.19+
+- Existing Supabase Auth project
+- Neon CLI signed in to the organization containing the linked project
 
 ### 1. Install dependencies
 
@@ -32,39 +33,37 @@ A polished, production-quality ML experiment tracking and analytics platform. Re
 npm install
 ```
 
-### 2. Create your Supabase project
+### 2. Configure Supabase Auth
 
-1. Go to [supabase.com](https://supabase.com) and create a new project
-2. Wait for provisioning (~1 minute)
-3. Go to **Project Settings → API**
-4. Copy your **Project URL** and **anon public** key
+Use the existing Supabase Auth project. Copy its **Project URL** and **anon public** key from **Project Settings → API**.
 
-### 3. Configure environment variables
+### 3. Link Neon and configure environment variables
 
-Create a `.env` file in the project root (copy from `.env.example`):
+Link the dedicated Neon project and pull its database URLs into the ignored local environment file:
 
-```bash
-# Windows PowerShell
-Copy-Item .env.example .env
+```powershell
+neon link --project-id still-sunset-52717975 -y --no-env-pull --no-config
+neon env pull --env DATABASE_URL --env DATABASE_URL_UNPOOLED --file .env.local
 ```
 
-Then open `.env` and fill in your real credentials:
+Set these values in `.env.local`:
 
 ```env
 VITE_SUPABASE_URL=https://your-project-ref.supabase.co
-VITE_SUPABASE_ANON_KEY=eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+VITE_SUPABASE_ANON_KEY=your_supabase_anon_key
+VITE_NEON_DATA_API_URL=https://your-neon-data-api-url/neondb/rest/v1
 ```
 
-> ⚠️ Without real values here the app will show **"NetworkError when attempting to fetch resource"** — that's Supabase rejecting the placeholder URL, not a bug in the code.
+The Neon Data API must use **Supabase** as an external JWT provider, with the Supabase JWKS URL and `authenticated` audience. The target project is already configured this way. Keep `DATABASE_URL` server-side and never expose it through a `VITE_` variable.
 
-### 4. Run the database migration
+### 4. Create the Neon schema
 
-1. In your Supabase dashboard, open the **SQL Editor**
-2. Create a **New Query**
-3. Paste the entire contents of `supabase/migrations/001_initial_schema.sql`
-4. Click **Run**
+```powershell
+npm run db:neon:migrate
+neon data-api refresh-schema --project-id still-sunset-52717975 --branch main --database neondb
+```
 
-This creates all tables (profiles, experiments, experiment_runs, datasets, models, notes, milestones), enables Row Level Security on each, and adds a trigger that auto-creates a profile when a new user signs up.
+To copy existing Supabase application rows, add the direct Supabase Postgres URL as `SUPABASE_DB_URL` in the ignored `.env.local` file, pause app writes during the cutover, and run `npm run db:neon:copy-supabase`. The copy is read-only on Supabase and refuses to write into non-empty Neon tables. See [Neon migration and deployment](neon/README.md).
 
 ### 5. Enable email authentication
 
@@ -76,13 +75,15 @@ In your Supabase dashboard:
 
 > To disable email confirmation: **Authentication → Email Templates → Confirm signup** → toggle off "Enable email confirmations" in **Authentication → Settings**.
 
+Apply `supabase/migrations/006_auth_user_deletion.sql` to Supabase so account deletion removes the Supabase Auth user after deleting that user's Neon data.
+
 ### 6. Start the dev server
 
 ```bash
 npm run dev
 ```
 
-Open [http://localhost:5173](http://localhost:5173) and create your account.
+Open [http://localhost:5173](http://localhost:5173) and sign in. Supabase still handles authentication; the app creates a Neon profile on the user's first sign-in.
 
 ---
 
@@ -92,8 +93,12 @@ Open [http://localhost:5173](http://localhost:5173) and create your account.
 |---|---|
 | `VITE_SUPABASE_URL` | Your Supabase project URL (from Project Settings → API) |
 | `VITE_SUPABASE_ANON_KEY` | Your Supabase anon/public key (from Project Settings → API) |
+| `VITE_NEON_DATA_API_URL` | Neon Data API URL ending in `/neondb/rest/v1` |
+| `DATABASE_URL` | Pooled Neon connection string, used only by the Vercel SDK ingestion function |
+| `DATABASE_URL_UNPOOLED` | Direct Neon connection string, used for schema/data migrations |
+| `SUPABASE_DB_URL` | Direct Supabase connection string, used only to copy existing app rows |
 
-These are the only two variables required. Never commit your `.env` file — it is listed in `.gitignore`.
+Never commit `.env`, `.env.local`, or database connection strings. Only the `VITE_` values are public.
 
 ---
 
@@ -106,10 +111,10 @@ src/
     layout/       # Sidebar, PageLayout
     ui/           # Button, Card, Badge, Input, Modal, EmptyState, etc.
   contexts/
-    AuthContext   # Supabase session, profile, sign in/out
+    AuthContext   # Supabase session plus Neon profile
     ToastContext  # Global toast notifications
   lib/
-    supabase.ts   # Supabase client
+    supabase.ts   # Supabase Auth and Neon Data API clients
     utils.ts      # Formatting, date helpers
     hooks/        # React Query hooks for every entity
   pages/
@@ -121,7 +126,12 @@ src/
     index.ts      # All domain types (no `any`)
 supabase/
   migrations/
-    001_initial_schema.sql   # Full schema + RLS policies + trigger
+    006_auth_user_deletion.sql
+neon/
+  migrations/
+    001_application_schema.sql
+server/
+  experimentIngest.ts        # Vercel SDK ingestion backed by Neon
 ```
 
 ---
@@ -133,7 +143,8 @@ supabase/
 | React 18 + Vite | UI framework and build tool |
 | TypeScript (strict) | Type safety |
 | Tailwind CSS | Styling and design system |
-| Supabase | Authentication and PostgreSQL database |
+| Supabase Auth | Sign-in, OAuth, and user identity |
+| Neon Postgres + Data API | Application data, RLS, and SDK ingestion |
 | @tanstack/react-query | Data fetching, caching, and mutations |
 | React Router v6 | Client-side routing |
 | Recharts | Analytics charts |
@@ -145,7 +156,7 @@ supabase/
 
 ## Database Schema
 
-All tables have Row Level Security enabled. Users can only access their own rows.
+All application tables in Neon have Row Level Security enabled. Supabase user UUIDs are retained as row owners, without foreign keys to Supabase's private `auth.users` schema.
 
 ```
 profiles          — extends auth.users (full_name, username, avatar_url)
@@ -157,7 +168,7 @@ notes             — workspace notes
 user_milestones   — milestone tracking (first experiment, etc.)
 ```
 
-A PostgreSQL trigger (`on_auth_user_created`) automatically creates a `profiles` row when a new user signs up, populated from the signup form's `full_name` metadata.
+The app creates a Neon `profiles` row from Supabase user metadata on the user's first sign-in. Neon Data API validates Supabase JWTs and applies the database policies.
 
 ---
 

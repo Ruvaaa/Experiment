@@ -156,7 +156,12 @@ from experiment_tracker import ExperimentTracker
 load_dotenv()
 tracker = ExperimentTracker()
 
-run = tracker.init("My project", "Training baseline")
+run = tracker.init(
+    "My project",
+    "Training baseline",
+    dataset="PneumoniaMNIST",
+)
+print("Run ID:", run.id)
 run.log_params({"learning_rate": 0.001, "batch_size": 32})
 run.log_config({"optimizer": "Adam", "architecture": "MLP"})
 
@@ -177,11 +182,13 @@ This example:
 
 1. loads configuration;
 2. creates a client;
-3. creates a run;
+3. creates a run in the project selected by the SDK API key and associates it with the `PneumoniaMNIST` dataset;
 4. sends hyperparameters and configuration;
 5. buffers metrics;
 6. flushes metrics while finishing;
 7. marks the run completed.
+
+The `dataset` argument is a dataset **name**, not a dataset object or file path. The server links the experiment to a dataset record with that name, creating the record if needed. The `project` string is retained for compatibility; the API key—not that string—selects the project.
 
 ## 5. Public API
 
@@ -974,6 +981,21 @@ A run with status `completed`, `failed`, or `cancelled` must not be changed to a
 
 Call `flush()` while the run object is still alive when metrics have not reached the automatic threshold. The SDK buffer exists only in the current Python process and is not persisted across process restarts.
 
+### No experiment appears in the project
+
+`tracker.init()` creates the server-side experiment and run immediately; a successful call returns a run ID. Confirm that:
+
+- the SDK API key was created for the project you are viewing (the `project` argument to `init()` does not select a project);
+- `EXPERIMENT_TRACKER_URL` points to your deployed app's `/api/experiment-ingest` endpoint;
+- the Python process imported the intended SDK (`print(experiment_tracker.__file__)`) and printed a run ID;
+- you refreshed or reopened the dashboard after the SDK call.
+
+If `init()` raises an error, inspect the exception's HTTP status and response body. Do not share the API key when asking for help. If a run exists but its metrics do not, make sure the script calls `run.finish()` or `run.flush()` before it exits; custom-loop metrics are buffered.
+
+### HTTP 500 during SDK ingestion
+
+The SDK retries HTTP 500 responses, then raises `ExperimentTrackerHTTPError` with the final `status` and parsed `response` when available. A response such as `{"error": "SDK ingestion is not configured"}` indicates the deployed API is missing its server-side `DATABASE_URL`. A generic `Internal server error` means the server failed while processing the request; check the Vercel function logs for `SDK ingestion request failed` and its database error code. Do not share API keys or database connection strings.
+
 ### Notebook kernel is stale
 
 Restart the kernel after:
@@ -1001,6 +1023,7 @@ try:
         "My project",
         "Notebook training",
         client_event_id="notebook-training-example-001",
+        dataset="PneumoniaMNIST",
     )
 
     print("Run ID:", run.id)

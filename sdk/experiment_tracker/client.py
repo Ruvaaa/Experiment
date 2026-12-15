@@ -213,6 +213,7 @@ class ExperimentTracker:
         body = json.dumps(payload).encode("utf-8")
         headers = {"Content-Type": "application/json", "X-API-Key": self.api_key}
         last_error: Exception | None = None
+        last_http_error: ExperimentTrackerHTTPError | None = None
         for attempt in range(self.max_retries + 1):
             req = request.Request(url, data=body, headers=headers, method=method)
             try:
@@ -228,6 +229,11 @@ class ExperimentTracker:
                     pass
                 if exc.code < 500 and exc.code != 429:
                     raise ExperimentTrackerHTTPError(f"Request failed ({exc.code}): {detail}", exc.code, response_data) from exc
+                last_http_error = ExperimentTrackerHTTPError(
+                    f"Request failed ({exc.code}): {detail}",
+                    exc.code,
+                    response_data,
+                )
                 last_error = exc
                 if exc.code == 429:
                     retry_after = exc.headers.get("Retry-After")
@@ -238,7 +244,14 @@ class ExperimentTracker:
                         except ValueError:
                             pass
             except (error.URLError, TimeoutError) as exc:
+                last_http_error = None
                 last_error = exc
             if attempt < self.max_retries:
                 time.sleep(min(0.5 * (2 ** attempt), 4))
+        if last_http_error is not None:
+            raise ExperimentTrackerHTTPError(
+                f"Request failed after {self.max_retries + 1} attempts: {last_http_error}",
+                last_http_error.status,
+                last_http_error.response,
+            ) from last_error
         raise ExperimentTrackerError(f"Request failed after {self.max_retries + 1} attempts: {last_error}")

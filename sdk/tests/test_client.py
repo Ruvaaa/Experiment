@@ -1,9 +1,11 @@
 import unittest
 import uuid
+from io import BytesIO
 from types import ModuleType, SimpleNamespace
+from urllib.error import HTTPError
 from unittest.mock import patch
 
-from experiment_tracker.client import ExperimentTracker, ExperimentTrackerError, Run
+from experiment_tracker.client import ExperimentTracker, ExperimentTrackerError, ExperimentTrackerHTTPError, Run
 
 
 class FakeResponse:
@@ -71,6 +73,29 @@ class ClientTests(unittest.TestCase):
         with patch("experiment_tracker.client.request.urlopen", return_value=FakeResponse({"run": {"id": "run-1"}})) as urlopen:
             tracker.init("ignored", "baseline")
         self.assertEqual(urlopen.call_args.args[0].full_url, "https://example.test/api/experiment-ingest?path=%2Fruns")
+
+    def test_retryable_http_error_preserves_status_and_response_after_retries(self):
+        tracker = ExperimentTracker(api_key="exp_" + "a" * 64, base_url="https://example.test", max_retries=1)
+        error_body = b'{"error":"SDK ingestion is not configured"}'
+
+        def server_error(*_args, **_kwargs):
+            raise HTTPError(
+                "https://example.test/api/experiment-ingest?path=%2Fruns",
+                500,
+                "Internal Server Error",
+                {},
+                BytesIO(error_body),
+            )
+
+        with patch("experiment_tracker.client.request.urlopen", side_effect=server_error) as urlopen:
+            with patch("experiment_tracker.client.time.sleep"):
+                with self.assertRaises(ExperimentTrackerHTTPError) as raised:
+                    tracker.init("ignored", "baseline")
+
+        self.assertEqual(urlopen.call_count, 2)
+        self.assertEqual(raised.exception.status, 500)
+        self.assertEqual(raised.exception.response, {"error": "SDK ingestion is not configured"})
+        self.assertIn("Request failed after 2 attempts", str(raised.exception))
 
     def test_legacy_supabase_function_urls_keep_path_routing(self):
         tracker = ExperimentTracker(

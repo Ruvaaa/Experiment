@@ -91,6 +91,7 @@ print(run.id)
 
 The `project` argument is descriptive compatibility input. The API key determines the actual project.
 The same project and experiment name are reused, so repeated `init()` calls create additional runs under that experiment. The dataset name is supplied once and attached to the experiment. Framework callbacks can detect the model class and framework.
+`dataset` is a dataset name, not a dataset object or file path; the server links the experiment to a dataset record with that name, creating the record if needed.
 
 Supply a stable run identifier when repeated code may resume or retry the same job:
 
@@ -355,6 +356,16 @@ Confirm `EXPERIMENT_TRACKER_URL` ends with `/api/experiment-ingest`. The SDK sen
 ### The API endpoint returns Invalid API key
 
 Create a new key in **Settings → Developer** and replace `EXPERIMENT_TRACKER_API_KEY` in `.env`. Restart the kernel after changing `.env` if it was already loaded.
+
+### No experiment appears in the project
+
+`tracker.init()` creates the experiment and run immediately; a successful call returns a run ID. Check that the API key belongs to the project you are viewing—the `project` argument to `init()` does not select a project—and that `EXPERIMENT_TRACKER_URL` points to your deployed app's `/api/experiment-ingest` endpoint. Print `experiment_tracker.__file__` to confirm which SDK your Python process imported, then refresh or reopen the dashboard.
+
+If `init()` raises an exception, inspect its HTTP status and response body. Do not share the API key. If the run appears but metrics do not, call `run.finish()` or `run.flush()` before the process exits; custom-loop metrics are buffered.
+
+### HTTP 500 during SDK ingestion
+
+The SDK retries HTTP 500 responses, then raises `ExperimentTrackerHTTPError` with the final `status` and parsed `response` when available. `{"error": "SDK ingestion is not configured"}` indicates the deployed API is missing its server-side `DATABASE_URL`. For a generic `Internal server error`, check the Vercel function logs for `SDK ingestion request failed` and its database error code. Do not share API keys or database connection strings.
 
 ## Complete notebook example
 

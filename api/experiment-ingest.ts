@@ -1,5 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node'
-import { handleExperimentIngest } from '../server/experimentIngest'
+import { handleExperimentIngest } from '../server/experimentIngest.js'
 
 export const config = {
   api: {
